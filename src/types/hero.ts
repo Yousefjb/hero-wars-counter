@@ -149,6 +149,15 @@ export interface ArchetypeThreat {
   recommendedCounterHint: string;
 }
 
+export interface HeroPatronageAssignment {
+  heroId: string;
+  petId: string;
+  petName: string;
+  skillName: string;
+  reason: string;
+  bonusScore: number;
+}
+
 export interface SuggestedCounterTeam {
   id: string;
   archetypeName: string;
@@ -160,6 +169,7 @@ export interface SuggestedCounterTeam {
   counterMatches: CounterMatchDetail[];
   archetypeNeutralized: string[];
   warnings: TeamWarning[];
+  patronage: Record<string, HeroPatronageAssignment>;
   recommendedPet: {
     id: string;
     name: string;

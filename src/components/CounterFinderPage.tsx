@@ -22,6 +22,7 @@ interface CounterFinderPageProps {
   onToggleEnemy: (heroId: string) => void;
   onSetEnemyTeam: (heroIds: string[]) => void;
   ownedHeroes: string[];
+  ownedPets: string[];
   onlyOwned: boolean;
   onToggleOnlyOwned: () => void;
   onOpenRoster: () => void;
@@ -33,6 +34,7 @@ export const CounterFinderPage: React.FC<CounterFinderPageProps> = ({
   onToggleEnemy,
   onSetEnemyTeam,
   ownedHeroes,
+  ownedPets,
   onlyOwned,
   onToggleOnlyOwned,
   onOpenRoster,
@@ -70,10 +72,11 @@ export const CounterFinderPage: React.FC<CounterFinderPageProps> = ({
     return suggestCounterTeams({
       enemyIds: submittedEnemyTeam,
       ownedHeroIds: ownedHeroes,
+      ownedPetIds: ownedPets,
       onlyOwned,
       maxTeams: 5,
     });
-  }, [submittedEnemyTeam, ownedHeroes, onlyOwned]);
+  }, [submittedEnemyTeam, ownedHeroes, ownedPets, onlyOwned]);
 
   const handleFindCounters = () => {
     if (enemyTeam.length === 0) return;
@@ -382,8 +385,8 @@ export const CounterFinderPage: React.FC<CounterFinderPageProps> = ({
 
                         {pet && (
                           <div
-                            title={team.recommendedPet.reason}
-                            className="flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-slate-950 border border-slate-800"
+                            title={`Active Team Pet — ${team.recommendedPet.reason}`}
+                            className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-500/10 border border-amber-500/35"
                           >
                             {pet.iconUrl && (
                               <img
@@ -393,7 +396,10 @@ export const CounterFinderPage: React.FC<CounterFinderPageProps> = ({
                                 className="w-5 h-5 rounded-full object-cover"
                               />
                             )}
-                            <span className="text-xs font-semibold text-amber-200">
+                            <span className="text-[11px] text-slate-400 hidden sm:inline">
+                              Team Pet:
+                            </span>
+                            <span className="text-xs font-bold text-amber-200">
                               {pet.name}
                             </span>
                           </div>
@@ -401,34 +407,83 @@ export const CounterFinderPage: React.FC<CounterFinderPageProps> = ({
                       </div>
                     </div>
 
-                    {/* 5 Large Counter Hero Portraits */}
+                    {/* 5 Large Counter Hero Portraits + Individual Patronage Pets */}
                     <div className="grid grid-cols-5 gap-2.5 sm:gap-4 mb-4">
                       {team.heroes.map((hid) => {
                         const h = HERO_MAP[hid];
                         if (!h) return null;
                         const isOwned = ownedSet.has(hid);
+                        const pat = team.patronage[hid];
+                        const patPet = pat ? PET_MAP[pat.petId] : null;
                         return (
-                          <button
-                            key={hid}
-                            type="button"
-                            onClick={() => onInspectHero(hid)}
-                            className="group block w-full cursor-pointer"
-                            title={`Inspect ${h.name}`}
-                          >
-                            <HeroAvatar
-                              hero={h}
-                              size="fluid"
-                              variant="ally"
-                              owned={isOwned}
-                              showOwnedBadge={!onlyOwned && isOwned}
-                              showMissingOverlay={!onlyOwned && !isOwned}
-                              showPosition
-                              showNameOverlay
-                            />
-                          </button>
+                          <div key={hid} className="flex flex-col gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => onInspectHero(hid)}
+                              className="group block w-full cursor-pointer"
+                              title={`Inspect ${h.name}`}
+                            >
+                              <HeroAvatar
+                                hero={h}
+                                size="fluid"
+                                variant="ally"
+                                owned={isOwned}
+                                showOwnedBadge={!onlyOwned && isOwned}
+                                showMissingOverlay={!onlyOwned && !isOwned}
+                                showPosition
+                                showNameOverlay
+                              />
+                            </button>
+
+                            {pat && patPet ? (
+                              <div
+                                title={`${pat.petName} (${pat.skillName}): ${pat.reason}`}
+                                className="flex items-center justify-center gap-1.5 px-1.5 py-1 rounded-lg bg-slate-950/90 border border-slate-800 hover:border-amber-500/40 transition"
+                              >
+                                {patPet.iconUrl && (
+                                  <img
+                                    src={patPet.iconUrl}
+                                    alt={pat.petName}
+                                    referrerPolicy="no-referrer"
+                                    className="w-4 h-4 sm:w-5 sm:h-5 rounded-full object-cover shrink-0"
+                                  />
+                                )}
+                                <span className="text-[10px] sm:text-[11px] font-semibold text-amber-200 truncate">
+                                  {pat.petName}
+                                </span>
+                              </div>
+                            ) : (
+                              <div className="flex items-center justify-center px-1.5 py-1 rounded-lg bg-slate-950/50 border border-slate-800/60 text-[10px] text-slate-500">
+                                No Pet
+                              </div>
+                            )}
+                          </div>
                         );
                       })}
                     </div>
+
+                    {/* Expanded Patronage Pet Skill Breakdown */}
+                    {isExpanded && Object.keys(team.patronage).length > 0 && (
+                      <div className="mb-3 p-3 rounded-xl bg-slate-950/70 border border-slate-800/90 space-y-1.5">
+                        <div className="text-[10px] font-bold uppercase tracking-wider text-amber-300">
+                          Patronage Pet Assignments (Unique per Hero)
+                        </div>
+                        {team.heroes.map((hid) => {
+                          const h = HERO_MAP[hid];
+                          const pat = team.patronage[hid];
+                          if (!h || !pat) return null;
+                          return (
+                            <div key={hid} className="text-xs text-slate-300 leading-snug">
+                              <strong className="text-emerald-200">{h.name}</strong>{' '}
+                              <span className="text-slate-500">←</span>{' '}
+                              <strong className="text-amber-200">{pat.petName}</strong>{' '}
+                              <span className="text-slate-400">({pat.skillName}):</span>{' '}
+                              {pat.reason}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
 
                     {/* Active Combo Note */}
                     {team.activeCombos.length > 0 && (
@@ -473,7 +528,7 @@ export const CounterFinderPage: React.FC<CounterFinderPageProps> = ({
                           );
                         })}
 
-                        {team.counterMatches.length > 3 && (
+                        {(team.counterMatches.length > 3 || Object.keys(team.patronage).length > 0) && (
                           <button
                             type="button"
                             onClick={() =>
@@ -490,8 +545,10 @@ export const CounterFinderPage: React.FC<CounterFinderPageProps> = ({
                               </>
                             ) : (
                               <>
-                                <ChevronDown className="w-3.5 h-3.5" /> +
-                                {team.counterMatches.length - 3} more counter reasons
+                                <ChevronDown className="w-3.5 h-3.5" /> Patronage details
+                                {team.counterMatches.length > 3
+                                  ? ` & +${team.counterMatches.length - 3} more counters`
+                                  : ''}
                               </>
                             )}
                           </button>

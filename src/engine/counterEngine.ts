@@ -1,9 +1,11 @@
 import { HEROES, HERO_MAP, sortTeamByPosition } from '../data/heroesIndex';
+import { ALL_PET_IDS, PET_PROFILES } from '../data/petMeta';
 import { SYNERGY_COMBOS } from '../data/synergyCombos';
 import type {
   ArchetypeThreat,
   CounterMatchDetail,
   HeroFull,
+  HeroPatronageAssignment,
   HeroTag,
   SuggestedCounterTeam,
   SynergyCombo,
@@ -235,13 +237,190 @@ export function getTopIndividualCounters(
     .slice(0, limit);
 }
 
+function scoreHeroPatronagePet(
+  hero: HeroFull,
+  petId: string,
+  teamHeroes: HeroFull[],
+  enemies: HeroFull[]
+): { score: number; reason: string } {
+  const pet = PET_PROFILES[petId];
+  if (!pet) return { score: 0, reason: '' };
+
+  let score = 4; // base compatible patronage stat boost
+  const reasons: string[] = [];
+
+  const enemyIds = new Set(enemies.map((e) => e.id));
+  const isSignature = pet.signatureHeroes.includes(hero.id);
+  if (isSignature) {
+    score += 12;
+  }
+
+  // Hero tag synergy
+  const matchedHeroTags = pet.synergyHeroTags.filter((t) => hero.meta.tags.includes(t));
+  score += matchedHeroTags.length * 5;
+
+  // Enemy matchup synergy
+  let enemyMatchCount = 0;
+  for (const tag of pet.countersEnemyTags) {
+    const cnt = enemies.filter((e) => e.meta.tags.includes(tag)).length;
+    enemyMatchCount += cnt;
+  }
+  score += Math.min(14, enemyMatchCount * 4);
+
+  // Specific high-impact Dominion Era patronage rules
+  if (petId === 'cain' && hero.meta.tags.includes('dodge')) {
+    score += hero.id === 'dante' || hero.id === 'aurora' || hero.id === 'heidi' ? 14 : 8;
+    reasons.push('Dark Patron feeds rapid bonus energy on every dodge');
+  } else if (petId === 'albus' && hero.meta.tags.includes('pure_damage')) {
+    score += hero.id === 'heidi' || hero.id === 'iris' || hero.id === 'sebastian' ? 14 : 9;
+    reasons.push('Pure Victory amplifies pure damage output');
+  } else if (petId === 'oliver' && hero.meta.canTank) {
+    score += 11;
+    reasons.push('Eternal Bloom auto-heals tank below 50% HP + Armor');
+  } else if (petId === 'merlin' && hero.meta.damageType === 'magic' && hero.meta.isCarry) {
+    score += 12;
+    reasons.push('Tempus Magica speeds up magic skills + Magic Penetration');
+  } else if (petId === 'mara' && hero.meta.tags.includes('control')) {
+    score += enemyIds.has('sebastian') ? 2 : 12;
+    reasons.push('Deadly Weakness extends stun/freeze/control durations');
+  } else if (petId === 'biscuit') {
+    const enemyHealers = enemies.filter(
+      (e) => e.meta.tags.includes('heavy_heal') || e.meta.tags.includes('resurrection')
+    ).length;
+    if (enemyHealers > 0) {
+      score += Math.min(18, enemyHealers * 8);
+      reasons.push("Stayin' Chill basic attacks cut enemy healing");
+    } else {
+      reasons.push("Stayin' Chill reduces target healing + Armor");
+    }
+  } else if (petId === 'khorus') {
+    const intAllies = teamHeroes.filter((h) => h.mainStat === 'Intelligence').length;
+    if (intAllies >= 2) {
+      score += 10;
+      reasons.push('Resilience Aura shields adjacent Intelligence allies');
+    } else {
+      reasons.push('Resilience Aura adds Magic Defense & magic shields');
+    }
+  } else if (petId === 'vex') {
+    const physAllies = teamHeroes.filter((h) => h.meta.damageType === 'physical').length;
+    if (physAllies >= 2) {
+      score += 11;
+      reasons.push('Deep Wounds amplifies all allied physical damage');
+    } else {
+      reasons.push('Deep Wounds stacks bonus physical damage taken');
+    }
+  } else if (petId === 'fenris' && hero.meta.damageType === 'physical') {
+    score += hero.meta.isCarry ? 11 : 6;
+    reasons.push('Blind Rage adds Armor Penetration & basic-attack blinds');
+  } else if (petId === 'axel') {
+    const burstEnemies = enemies.filter((e) =>
+      ['karkh', 'yasmine', 'eva', 'augustus', 'cornelius', 'jhu', 'amira', 'kayla', 'artemis', 'lara_croft'].includes(e.id)
+    ).length;
+    if (burstEnemies > 0 && !hero.meta.canTank) {
+      score += 12;
+      reasons.push('Defensive Blub prevents single-hit one-shot bursts');
+    } else {
+      reasons.push('Defensive Blub caps max damage from heavy hits');
+    }
+  }
+
+  // Penalties if enemy directly punishes this patronage
+  if (pet.penalizedByEnemies) {
+    const punishCount = pet.penalizedByEnemies.filter((eid) => enemyIds.has(eid)).length;
+    score -= punishCount * 8;
+  }
+
+  return {
+    score: Math.max(1, score),
+    reason: reasons[0] ?? `${pet.patronageSkill}: ${pet.patronageEffect}`,
+  };
+}
+
+/**
+ * Exact 1-to-1 optimal patronage assignment across a 5-hero team.
+ * Every pet can patronize at most ONE hero in the team (real Dominion Era rule).
+ */
+function assignOptimalPatronage(
+  orderedHeroIds: string[],
+  enemies: HeroFull[],
+  allowedPetIds?: Set<string>
+): { assignments: Record<string, HeroPatronageAssignment>; totalBonus: number } {
+  const teamHeroes = orderedHeroIds.map((id) => HERO_MAP[id]).filter(Boolean);
+  const optionsPerHero = teamHeroes.map((hero) => {
+    const compatible = hero.patronagePets
+      .map((p) => p.id)
+      .filter((pid) => PET_PROFILES[pid] && (!allowedPetIds || allowedPetIds.has(pid)));
+
+    const scored = compatible.map((pid) => {
+      const { score, reason } = scoreHeroPatronagePet(hero, pid, teamHeroes, enemies);
+      return { heroId: hero.id, petId: pid, score, reason };
+    });
+    scored.sort((a, b) => b.score - a.score);
+    return scored;
+  });
+
+  let bestScore = -1;
+  let bestChoice: (typeof optionsPerHero[number][number] | null)[] = new Array(teamHeroes.length).fill(null);
+
+  const usedPets = new Set<string>();
+  const current: (typeof optionsPerHero[number][number] | null)[] = new Array(teamHeroes.length).fill(null);
+
+  const dfs = (idx: number, accScore: number) => {
+    if (idx === teamHeroes.length) {
+      if (accScore > bestScore) {
+        bestScore = accScore;
+        bestChoice = [...current];
+      }
+      return;
+    }
+
+    let triedAny = false;
+    for (const opt of optionsPerHero[idx]) {
+      if (usedPets.has(opt.petId)) continue;
+      triedAny = true;
+      usedPets.add(opt.petId);
+      current[idx] = opt;
+      dfs(idx + 1, accScore + opt.score);
+      usedPets.delete(opt.petId);
+    }
+
+    // Allow leaving this hero without patronage if no free compatible pet remains
+    if (!triedAny) {
+      current[idx] = null;
+      dfs(idx + 1, accScore);
+    }
+  };
+
+  dfs(0, 0);
+
+  const assignments: Record<string, HeroPatronageAssignment> = {};
+  for (const choice of bestChoice) {
+    if (!choice) continue;
+    const pet = PET_PROFILES[choice.petId];
+    if (!pet) continue;
+    assignments[choice.heroId] = {
+      heroId: choice.heroId,
+      petId: choice.petId,
+      petName: pet.name,
+      skillName: pet.patronageSkill,
+      reason: choice.reason,
+      bonusScore: choice.score,
+    };
+  }
+
+  return { assignments, totalBonus: Math.max(0, bestScore) };
+}
+
 function chooseRecommendedPet(
   teamIds: string[],
   enemyIds: string[],
-  activeCombos: SynergyCombo[]
+  activeCombos: SynergyCombo[],
+  allowedPetIds?: Set<string>
 ): { id: string; name: string; reason: string } {
   const team = teamIds.map((id) => HERO_MAP[id]).filter(Boolean);
   const enemies = enemyIds.map((id) => HERO_MAP[id]).filter(Boolean);
+
+  const canUse = (pid: string) => !allowedPetIds || allowedPetIds.has(pid);
 
   const enemyHealCount = enemies.filter((e) => e.meta.tags.includes('heavy_heal')).length;
   const enemyControlCount = enemies.filter((e) => e.meta.tags.includes('control')).length;
@@ -250,54 +429,92 @@ function chooseRecommendedPet(
   const teamPureCount = team.filter((h) => h.meta.tags.includes('pure_damage')).length;
   const teamControlCount = team.filter((h) => h.meta.tags.includes('control')).length;
 
-  if (enemyHealCount >= 2 || enemyIds.includes('mushy_and_shroom') || enemyIds.includes('guus')) {
-    return {
+  const candidates: { id: string; name: string; reason: string; priority: number }[] = [];
+
+  if (
+    canUse('biscuit') &&
+    (enemyHealCount >= 2 ||
+      enemyIds.includes('mushy_and_shroom') ||
+      enemyIds.includes('guus') ||
+      enemyIds.includes('byrna'))
+  ) {
+    candidates.push({
       id: 'biscuit',
       name: 'Biscuit',
       reason: 'Frostbite storm blocks enemy healing across sustain-heavy defenders.',
-    };
+      priority: 100,
+    });
   }
-  if (enemyControlCount >= 2 || enemyMagicCount >= 3 || enemyIds.includes('polaris')) {
-    return {
+  if (
+    canUse('khorus') &&
+    (enemyControlCount >= 2 ||
+      enemyMagicCount >= 3 ||
+      enemyIds.includes('polaris') ||
+      enemyIds.includes('somna'))
+  ) {
+    candidates.push({
       id: 'khorus',
       name: 'Khorus',
-      reason: 'Magic shields absorb magic burst and reflect/block enemy control effects.',
-    };
+      reason: 'Magic shields absorb magic burst and block/reflect enemy control effects.',
+      priority: 95,
+    });
   }
-  if (teamDodgeCount >= 2 || teamIds.includes('dante')) {
-    return {
+  if (canUse('cain') && (teamDodgeCount >= 2 || teamIds.includes('dante'))) {
+    candidates.push({
       id: 'cain',
       name: 'Cain',
       reason: 'Boosts team Dodge and accelerates energy gain whenever frontline dodges.',
-    };
+      priority: 85,
+    });
   }
-  if (teamPureCount >= 2 || teamIds.includes('heidi') || teamIds.includes('sebastian')) {
-    return {
+  if (canUse('albus') && (teamPureCount >= 2 || teamIds.includes('heidi') || teamIds.includes('sebastian'))) {
+    candidates.push({
       id: 'albus',
       name: 'Albus',
       reason: 'Amplifies pure damage across the team and blasts high-priority enemies.',
-    };
+      priority: 80,
+    });
   }
-  if (teamControlCount >= 2 && (teamIds.includes('polaris') || teamIds.includes('arachne'))) {
-    return {
+  if (canUse('mara') && teamControlCount >= 2 && (teamIds.includes('polaris') || teamIds.includes('arachne') || teamIds.includes('somna'))) {
+    candidates.push({
       id: 'mara',
       name: 'Mara',
-      reason: 'Extends stun and control durations to lock down the enemy team.',
-    };
+      reason: 'Extends stun, freeze, and sleep durations to lock down the enemy team.',
+      priority: 78,
+    });
   }
-  if (activeCombos.length > 0 && activeCombos[0].recommendedPet) {
+  if (activeCombos.length > 0 && activeCombos[0].recommendedPet && canUse(activeCombos[0].recommendedPet)) {
     const petId = activeCombos[0].recommendedPet;
-    const cap = petId.charAt(0).toUpperCase() + petId.slice(1);
-    return {
+    const petName = PET_PROFILES[petId]?.name ?? petId.charAt(0).toUpperCase() + petId.slice(1);
+    candidates.push({
       id: petId,
-      name: cap,
+      name: petName,
       reason: `Optimal synergy pet for the ${activeCombos[0].name} core.`,
-    };
+      priority: 70,
+    });
   }
+  if (canUse('axel')) {
+    candidates.push({
+      id: 'axel',
+      name: 'Axel',
+      reason: 'Distributes lethal burst damage evenly across the team so nobody gets one-shot.',
+      priority: 50,
+    });
+  }
+
+  candidates.sort((a, b) => b.priority - a.priority);
+  if (candidates.length > 0) {
+    const top = candidates[0];
+    return { id: top.id, name: top.name, reason: top.reason };
+  }
+
+  // Fallback to first owned pet if Axel isn't owned
+  const fallbackId = allowedPetIds && allowedPetIds.size > 0 ? [...allowedPetIds][0] : 'axel';
+  const fallback = PET_PROFILES[fallbackId] ?? PET_PROFILES.axel;
   return {
-    id: 'axel',
-    name: 'Axel',
-    reason: 'Distributes lethal burst damage evenly across the team so nobody gets one-shot.',
+    id: fallback.id,
+    name: fallback.name,
+    reason: fallback.teamSkillSummary,
   };
 }
 
@@ -305,7 +522,8 @@ function evaluateCandidateTeam(
   heroIds: string[],
   enemyIds: string[],
   pickScoreMap: Map<string, IndividualCounterPick>,
-  ownedSet: Set<string>
+  ownedSet: Set<string>,
+  allowedPetSet?: Set<string>
 ): SuggestedCounterTeam {
   const ordered = sortTeamByPosition(heroIds);
   const teamHeroes = ordered.map((id) => HERO_MAP[id]).filter(Boolean);
@@ -429,6 +647,23 @@ function evaluateCandidateTeam(
     archetypeSet.add('Cleanly avoids feeding enemy anti-magic defenses');
   }
 
+  // Damage-type cohesion bonus: reward coherent Physical or Magic/Pure cores instead of random soup
+  const physCarries = teamHeroes.filter((h) => h.meta.isCarry && h.meta.damageType === 'physical').length;
+  const magicCarries = teamHeroes.filter((h) => h.meta.isCarry && h.meta.damageType === 'magic').length;
+  if (physCarries >= 1 && magicCarries >= 1 && activeCombos.length === 0) {
+    totalScore -= 14;
+  } else if ((physCarries >= 1 && magicCarries === 0) || (magicCarries >= 1 && physCarries === 0)) {
+    totalScore += 10;
+  }
+
+  // Optimal 1-to-1 Patronage Pet assignment (directly boosts team score based on patronage synergy!)
+  const { assignments: patronage, totalBonus: patronageBonus } = assignOptimalPatronage(
+    ordered,
+    enemies,
+    allowedPetSet
+  );
+  totalScore += Math.round(patronageBonus * 0.45);
+
   // Sort counter matches: hard first
   counterMatches.sort((a, b) => {
     if (a.strength !== b.strength) return a.strength === 'hard' ? -1 : 1;
@@ -437,7 +672,7 @@ function evaluateCandidateTeam(
 
   // Compute human-friendly Matchup % using a smooth saturating curve so #1-#5 differentiate cleanly
   const enemyScale = Math.max(1, enemies.length);
-  const midpoint = 140 + enemyScale * 58;
+  const midpoint = 165 + enemyScale * 62;
   const ratio = Math.max(0, totalScore) / (Math.max(0, totalScore) + midpoint);
   const matchupPercent = Math.max(58, Math.min(97, Math.round(52 + ratio * 52)));
 
@@ -463,7 +698,7 @@ function evaluateCandidateTeam(
 
   const missingHeroIds = ordered.filter((id) => !ownedSet.has(id));
   const ownedCount = ordered.length - missingHeroIds.length;
-  const recommendedPet = chooseRecommendedPet(ordered, enemyIds, activeCombos);
+  const recommendedPet = chooseRecommendedPet(ordered, enemyIds, activeCombos, allowedPetSet);
 
   return {
     id: ordered.join('-'),
@@ -476,6 +711,7 @@ function evaluateCandidateTeam(
     counterMatches,
     archetypeNeutralized: [...archetypeSet].slice(0, 5),
     warnings,
+    patronage,
     recommendedPet,
     ownedCount,
     missingHeroIds,
@@ -577,6 +813,7 @@ function completeTeamFromSeed(
 export interface SuggestOptions {
   enemyIds: string[];
   ownedHeroIds: string[];
+  ownedPetIds?: string[];
   onlyOwned: boolean;
   maxTeams?: number;
 }
@@ -584,12 +821,14 @@ export interface SuggestOptions {
 export function suggestCounterTeams({
   enemyIds,
   ownedHeroIds,
+  ownedPetIds = ALL_PET_IDS,
   onlyOwned,
   maxTeams = 5,
 }: SuggestOptions): SuggestedCounterTeam[] {
   if (enemyIds.length === 0) return [];
 
   const ownedSet = new Set(ownedHeroIds);
+  const allowedPetSet = onlyOwned ? new Set(ownedPetIds) : undefined;
   const pool = onlyOwned
     ? HEROES.filter((h) => ownedSet.has(h.id))
     : HEROES;
@@ -610,7 +849,7 @@ export function suggestCounterTeams({
     if (!teamIds || teamIds.length !== 5) return;
     const key = [...teamIds].sort().join('|');
     if (candidateTeamsMap.has(key)) return;
-    const evaluated = evaluateCandidateTeam(teamIds, enemyIds, pickScoreMap, ownedSet);
+    const evaluated = evaluateCandidateTeam(teamIds, enemyIds, pickScoreMap, ownedSet, allowedPetSet);
     candidateTeamsMap.set(key, evaluated);
   };
 

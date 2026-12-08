@@ -4,10 +4,12 @@ import { CounterFinderPage } from './components/CounterFinderPage';
 import { HeroDossierModal } from './components/HeroDossierModal';
 import { MyRosterPage } from './components/MyRosterPage';
 import { HEROES, HERO_MAP, STARTER_HERO_IDS } from './data/heroesIndex';
+import { ALL_PET_IDS, PET_PROFILES } from './data/petMeta';
 
 type TabId = 'finder' | 'roster';
 
 const ROSTER_STORAGE_KEY = 'hwde_my_roster_v1';
+const PETS_STORAGE_KEY = 'hwde_my_pets_v1';
 const ONLY_OWNED_STORAGE_KEY = 'hwde_only_owned_v1';
 const ENEMY_TEAM_STORAGE_KEY = 'hwde_enemy_team_v1';
 
@@ -26,13 +28,17 @@ const DEFAULT_ROSTER = [
   ]),
 ];
 
-function loadHeroList(key: string, fallback: string[]): string[] {
+function loadIdList(
+  key: string,
+  fallback: string[],
+  isValid: (id: string) => boolean
+): string[] {
   try {
     const raw = localStorage.getItem(key);
     if (raw === null) return fallback;
     const parsed = JSON.parse(raw);
     if (Array.isArray(parsed)) {
-      return parsed.filter((id) => typeof id === 'string' && Boolean(HERO_MAP[id]));
+      return parsed.filter((id) => typeof id === 'string' && isValid(id));
     }
   } catch {
     // ignore storage errors
@@ -40,7 +46,7 @@ function loadHeroList(key: string, fallback: string[]): string[] {
   return fallback;
 }
 
-function saveHeroList(key: string, list: string[]): void {
+function saveIdList(key: string, list: string[]): void {
   try {
     localStorage.setItem(key, JSON.stringify(list));
   } catch {
@@ -59,10 +65,13 @@ function loadSavedOnlyOwned(): boolean {
 export const App: React.FC = () => {
   const [activeTab, setActiveTab] = useState<TabId>('finder');
   const [enemyTeam, setEnemyTeamState] = useState<string[]>(() =>
-    loadHeroList(ENEMY_TEAM_STORAGE_KEY, []).slice(0, 5)
+    loadIdList(ENEMY_TEAM_STORAGE_KEY, [], (id) => Boolean(HERO_MAP[id])).slice(0, 5)
   );
   const [ownedHeroes, setOwnedHeroesState] = useState<string[]>(() =>
-    loadHeroList(ROSTER_STORAGE_KEY, DEFAULT_ROSTER)
+    loadIdList(ROSTER_STORAGE_KEY, DEFAULT_ROSTER, (id) => Boolean(HERO_MAP[id]))
+  );
+  const [ownedPets, setOwnedPetsState] = useState<string[]>(() =>
+    loadIdList(PETS_STORAGE_KEY, ALL_PET_IDS, (id) => Boolean(PET_PROFILES[id]))
   );
   const [onlyOwned, setOnlyOwnedState] = useState<boolean>(loadSavedOnlyOwned);
   const [inspectedHeroId, setInspectedHeroId] = useState<string | null>(null);
@@ -70,7 +79,7 @@ export const App: React.FC = () => {
   const setEnemyTeam = (next: string[]) => {
     const trimmed = next.slice(0, 5);
     setEnemyTeamState(trimmed);
-    saveHeroList(ENEMY_TEAM_STORAGE_KEY, trimmed);
+    saveIdList(ENEMY_TEAM_STORAGE_KEY, trimmed);
   };
 
   const handleToggleEnemy = (heroId: string) => {
@@ -83,7 +92,7 @@ export const App: React.FC = () => {
       } else {
         next = [...prev, heroId];
       }
-      saveHeroList(ENEMY_TEAM_STORAGE_KEY, next);
+      saveIdList(ENEMY_TEAM_STORAGE_KEY, next);
       return next;
     });
   };
@@ -91,7 +100,7 @@ export const App: React.FC = () => {
   const setOwnedHeroes = (next: string[]) => {
     const unique = [...new Set(next)].filter((id) => Boolean(HERO_MAP[id]));
     setOwnedHeroesState(unique);
-    saveHeroList(ROSTER_STORAGE_KEY, unique);
+    saveIdList(ROSTER_STORAGE_KEY, unique);
   };
 
   const handleToggleOwned = (heroId: string) => {
@@ -99,7 +108,23 @@ export const App: React.FC = () => {
       const next = prev.includes(heroId)
         ? prev.filter((id) => id !== heroId)
         : [...prev, heroId];
-      saveHeroList(ROSTER_STORAGE_KEY, next);
+      saveIdList(ROSTER_STORAGE_KEY, next);
+      return next;
+    });
+  };
+
+  const setOwnedPets = (next: string[]) => {
+    const unique = [...new Set(next)].filter((id) => Boolean(PET_PROFILES[id]));
+    setOwnedPetsState(unique);
+    saveIdList(PETS_STORAGE_KEY, unique);
+  };
+
+  const handleToggleOwnedPet = (petId: string) => {
+    setOwnedPetsState((prev) => {
+      const next = prev.includes(petId)
+        ? prev.filter((id) => id !== petId)
+        : [...prev, petId];
+      saveIdList(PETS_STORAGE_KEY, next);
       return next;
     });
   };
@@ -187,6 +212,7 @@ export const App: React.FC = () => {
             onToggleEnemy={handleToggleEnemy}
             onSetEnemyTeam={setEnemyTeam}
             ownedHeroes={ownedHeroes}
+            ownedPets={ownedPets}
             onlyOwned={onlyOwned}
             onToggleOnlyOwned={handleToggleOnlyOwned}
             onOpenRoster={() => setActiveTab('roster')}
@@ -197,6 +223,9 @@ export const App: React.FC = () => {
             ownedHeroes={ownedHeroes}
             onToggleOwned={handleToggleOwned}
             onSetOwnedHeroes={setOwnedHeroes}
+            ownedPets={ownedPets}
+            onToggleOwnedPet={handleToggleOwnedPet}
+            onSetOwnedPets={setOwnedPets}
             onGoToCounterFinder={() => setActiveTab('finder')}
           />
         )}
